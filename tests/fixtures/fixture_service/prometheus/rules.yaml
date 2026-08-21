@@ -1,0 +1,23 @@
+groups:
+  - name: todo-service
+    rules:
+      - alert: TodosListGetErrorRate
+        expr: rate(http_requests_total{route="/todos", method="GET", code=~"5.."}[5m]) > 0.05
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: High error rate on GET /todos
+
+      - alert: TodoByIdNotFoundSpike
+        expr: rate(http_requests_total{route="/todos/{id}", code="404"}[5m]) > 1
+        labels:
+          severity: warning
+        annotations:
+          summary: Spike in 404s for /todos/{id}
+
+      - alert: InstanceDown
+        expr: up{job="todo-service"} == 0
+        for: 2m
+        labels:
+          severity: page

@@ -1,0 +1,58 @@
+# Which Prometheus label names count as "this is the route" when telltale looks at an
+# alerting rule's PromQL expr for a label matcher to join against an OpenAPI route. A
+# declarative file, not hardcoded `if` branches — specs/telltale.md §5's explicit requirement,
+# so extending this for your own instrumentation's label conventions is a config edit, not a
+# code change. See src/telltale/prometheus.py and .claude/skills/matching-rules.md.
+#
+# These are the label names actually used by the most common Python/Node Prometheus HTTP
+# middlewares (prometheus_client + Starlette/FastAPI instrumentators typically expose "handler"
+# or "route"; prom-client-style Express middleware typically exposes "route" or "path"). Not an
+# exhaustive registry — add your own here rather than assuming telltale already knows it.
+route_label_names:
+  - route
+  - path
+  - handler
+  - endpoint
+  - uri
+
+# When present, narrows a route-template match to the same HTTP method — without this, an
+# alert scoped to GET /todos would also mark POST /todos "present" (same path template, no
+# method distinction), which is exactly the false-"present" specs/telltale.md calls "far worse
+# than a false absent." Optional: a signal with no recognized method label still matches on
+# route template alone, since that's the best information actually available.
+method_label_names:
+  - method
+  - http_method
+  - verb
+
+# Same idea, for OTel Collector filter/routing processor OTTL conditions
+# (attributes["..."] == "...") instead of Prometheus label matchers — see src/telltale/otel.py.
+# http.route and http.request.method are OpenTelemetry's own current stable semantic convention
+# attribute names (opentelemetry.io/docs/specs/semconv/http/http-spans/, fetched live this
+# session), not guessed. Kept as separate lists from the Prometheus ones above because these are
+# dotted attribute names from a different ecosystem's convention, not label names — conflating
+# them would make both lists wrong for their own extractor.
+otel_route_attribute_names:
+  - http.route
+otel_method_attribute_names:
+  - http.request.method
+  - http.method # pre-1.0 semconv name; still seen in the wild on older instrumentation
+
+# The error-mode dimension (DEC-03, Session 12): does *this documented 4xx/5xx* have a signal,
+# not just the route in general. Prometheus/Grafana label names for the HTTP response status
+# code — "code" is the dominant convention (Python's prometheus_client and most FastAPI/
+# Starlette/Express instrumentators use it); "status"/"status_code"/"http_status" are seen too.
+# Not individually live-verified against one canonical spec the way the OTel attribute names
+# below are — Prometheus label names are inherently middleware-specific, same caveat as
+# route_label_names/method_label_names above.
+status_code_label_names:
+  - code
+  - status
+  - status_code
+  - http_status
+
+# http.response.status_code is OpenTelemetry's current stable semantic convention attribute
+# name (opentelemetry.io/docs/specs/semconv/http/http-spans/, fetched live this session).
+otel_status_code_attribute_names:
+  - http.response.status_code
+  - http.status_code # pre-1.0 semconv name

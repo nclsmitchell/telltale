@@ -1,0 +1,23 @@
+receivers:
+  otlp:
+    protocols:
+      grpc: {}
+
+processors:
+  filter/http_metrics:
+    metrics:
+      datapoint:
+        - >-
+          attributes["http.route"] == "/orders" and
+          attributes["http.response.status_code"] == 500
+
+exporters:
+  otlp:
+    endpoint: collector:4317
+
+service:
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      processors: [filter/http_metrics]
+      exporters: [otlp]

@@ -1,0 +1,7 @@
+groups:
+  - name: orders-recording-rules
+    rules:
+      - record: orders:request_rate:5m
+        expr: rate(http_requests_total{route="/orders", method="GET"}[5m])
+      - record: orders:error_rate:5m
+        expr: rate(http_requests_total{route="/orders", code=~"5.."}[5m])

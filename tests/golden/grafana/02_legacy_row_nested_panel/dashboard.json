@@ -1,0 +1,21 @@
+{
+  "title": "Orders Service (legacy layout)",
+  "panels": [
+    {
+      "type": "row",
+      "title": "HTTP",
+      "collapsed": true,
+      "panels": [
+        {
+          "title": "Order lookup by id",
+          "targets": [
+            {
+              "expr": "rate(http_requests_total{handler=\"/orders/{id}\", verb=\"GET\"}[5m])",
+              "refId": "A"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

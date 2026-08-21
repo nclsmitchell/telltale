@@ -1,0 +1,10 @@
+groups:
+  - name: infra
+    rules:
+      - alert: OrdersServiceInstanceDown
+        expr: up{job="orders-service"} == 0
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: No route label here on purpose — this alert covers the whole process, not one endpoint

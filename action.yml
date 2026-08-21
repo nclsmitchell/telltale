@@ -1,0 +1,106 @@
+name: "foretop telltale — observability coverage scan"
+description: >-
+  Compares an OpenAPI contract against the telemetry a service actually ships (Prometheus
+  alert rules, an OTel Collector config, Grafana dashboards), and fails the check only when
+  coverage that existed at the merge base is gone now (DEC-04) — never an absolute threshold.
+author: "foretop"
+branding:
+  icon: "radio"
+  color: "blue"
+
+inputs:
+  path:
+    description: "Path to scan, relative to the repository root."
+    required: false
+    default: "."
+  spec:
+    description: >-
+      Path to the OpenAPI document. Autodetected at `path`'s root if unset (openapi.yaml/yml/
+      json, swagger.yaml/yml/json).
+    required: false
+    default: ""
+  base:
+    description: >-
+      Git ref to compare against. Exits 1 only if coverage regressed vs the merge base with
+      this ref, never on an absolute count or percentage. Defaults to the pull request's base
+      SHA; set to an empty string to disable the regression gate entirely (report-only).
+    required: false
+    default: ${{ github.event.pull_request.base.sha }}
+  comment-on-pr:
+    description: "Upsert a summary comment on the pull request (true/false)."
+    required: false
+    default: "true"
+  github-token:
+    description: "Token used to read/write the PR comment. Needs pull-requests: write."
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  exit-code:
+    description: >-
+      telltale check's own exit code: 0 no regression, 1 coverage regressed vs --base, 2
+      internal error (no spec found, bad ref).
+    value: ${{ steps.check.outputs.exit-code }}
+
+# Composite, not Docker or JS — same reasoning as the repo root's ebb action.yml
+# (CLAUDE_CODE_PLAN.md Session 8): uvx already gives this a published, versioned artifact for
+# free once foretop-telltale ships to PyPI, so a container/build step would only duplicate that.
+runs:
+  using: "composite"
+  steps:
+    - name: Install uv
+      uses: astral-sh/setup-uv@v9.0.0
+
+    - name: Check and emit PR annotations
+      id: check
+      shell: bash
+      run: |
+        set +e
+        args=(check "${{ inputs.path }}" --format annotations)
+        if [ -n "${{ inputs.spec }}" ]; then
+          args+=(--spec "${{ inputs.spec }}")
+        fi
+        if [ -n "${{ inputs.base }}" ]; then
+          args+=(--base "${{ inputs.base }}")
+        fi
+        uvx foretop-telltale "${args[@]}"
+        echo "exit-code=$?" >> "$GITHUB_OUTPUT"
+
+    - name: Render PR comment body
+      if: inputs.comment-on-pr == 'true' && github.event_name == 'pull_request'
+      shell: bash
+      run: |
+        args=(check "${{ inputs.path }}" --format markdown)
+        if [ -n "${{ inputs.spec }}" ]; then
+          args+=(--spec "${{ inputs.spec }}")
+        fi
+        if [ -n "${{ inputs.base }}" ]; then
+          args+=(--base "${{ inputs.base }}")
+        fi
+        # The gate has already run in the previous step — --format markdown can itself exit 1
+        # on the same regression, which would kill this step under `set -e` before the comment
+        # is ever rendered. The exit code that actually fails the job is the earlier step's.
+        set +e
+        uvx foretop-telltale "${args[@]}" > telltale-comment-body.md
+        exit 0
+
+    # Find-and-edit by an HTML marker, never post a second comment on repeat pushes — see
+    # scripts/upsert_pr_comment.sh (ebb's own copy, root of the repo) for the same logic this
+    # app's copy (scripts/upsert_pr_comment.sh, relative to this action) duplicates on purpose.
+    - name: Upsert PR comment
+      if: inputs.comment-on-pr == 'true' && github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        COMMENT_BODY_FILE: telltale-comment-body.md
+        COMMENT_MARKER: "<!-- foretop:telltale:pr-comment -->"
+      run: ${{ github.action_path }}/scripts/upsert_pr_comment.sh
+
+    # Exit codes are an API (mirrors specs/ebb.md §6's rule): 0/1/2 must never be conflated.
+    # `set +e` in the check step kept it alive through a regression so the comment step still
+    # ran — this is what actually fails the check, once everything else has had its turn.
+    - name: Fail the check if coverage regressed or an error occurred
+      if: steps.check.outputs.exit-code != '0'
+      shell: bash
+      run: exit ${{ steps.check.outputs.exit-code }}

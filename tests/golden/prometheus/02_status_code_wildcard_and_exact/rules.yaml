@@ -1,0 +1,12 @@
+groups:
+  - name: payments-service
+    rules:
+      - alert: PaymentsCreateServerErrors
+        expr: rate(http_requests_total{route="/payments", method="POST", code=~"5.."}[5m]) > 0.05
+        for: 5m
+        labels:
+          severity: page
+      - alert: PaymentsByIdNotFound
+        expr: rate(http_requests_total{route="/payments/{id}", method="GET", code="404"}[5m]) > 2
+        labels:
+          severity: warning

@@ -1,0 +1,14 @@
+{
+  "title": "Orders Service",
+  "panels": [
+    {
+      "title": "Orders 5xx rate",
+      "targets": [
+        {
+          "expr": "sum(rate(http_requests_total{route=\"/orders\", status=\"500\"}[5m]))",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}

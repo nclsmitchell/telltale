@@ -1,0 +1,15 @@
+{
+  "title": "Todo Service",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Todos list request rate",
+      "targets": [
+        {
+          "expr": "rate(http_requests_total{route=\"/todos\", method=\"GET\"}[5m])",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}

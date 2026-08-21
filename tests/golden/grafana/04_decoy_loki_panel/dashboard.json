@@ -1,0 +1,15 @@
+{
+  "title": "Orders Service Logs",
+  "panels": [
+    {
+      "title": "Orders error logs",
+      "datasource": { "type": "loki", "uid": "loki-uid" },
+      "targets": [
+        {
+          "expr": "{route=\"/orders\", method=\"GET\", job=\"orders-service\"} |= \"error\"",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}

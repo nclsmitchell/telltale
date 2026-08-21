@@ -1,0 +1,133 @@
+# Hand-labelled ground truth for the golden corpus under tests/golden/ — same placement
+# rationale as apps/ebb/tests/golden_manifest.yaml: kept OUTSIDE tests/golden/ itself, a
+# sibling of it, so this file's own content (route templates, label-shaped strings) can never
+# be picked up as spurious extra evidence by a future version of this test that walks the
+# whole golden tree instead of reading one fixture file at a time.
+#
+# Each entry is one Signal a real extractor should produce for one golden fixture file:
+# `path` is relative to tests/golden/ and starts with the extractor group (prometheus/grafana/
+# otel — the first path segment, same grouping ebb uses for its own detectors); `line` is
+# evidence_line; `route_template`/`method`/`status_code` are null exactly when the extractor
+# has no basis to claim one (never an empty string standing in for "none found" — that would be
+# indistinguishable from a genuinely empty label value). `signal_type` is the Signal's own
+# enum value (alert/metric/log/trace).
+#
+# Every group has at least one fixture contributing zero expected signals (a "decoy" — content
+# that shares surface vocabulary with a real match without being one), so a false positive
+# there is actually observable, not just theoretically possible — see
+# test_every_fixture_group_has_a_pure_decoy_case in test_golden_corpus.py, same requirement
+# ebb's own golden corpus enforces.
+
+# --- prometheus ---
+
+- path: prometheus/01_basic_route_and_method/rules.yaml
+  line: 4
+  route_template: /orders
+  method: GET
+  status_code: null
+  signal_type: alert
+- path: prometheus/01_basic_route_and_method/rules.yaml
+  line: 11
+  route_template: /orders
+  method: POST
+  status_code: null
+  signal_type: alert
+
+- path: prometheus/02_status_code_wildcard_and_exact/rules.yaml
+  line: 4
+  route_template: /payments
+  method: POST
+  status_code: 5XX
+  signal_type: alert
+- path: prometheus/02_status_code_wildcard_and_exact/rules.yaml
+  line: 9
+  route_template: /payments/{id}
+  method: GET
+  status_code: "404"
+  signal_type: alert
+
+# The alert's expr has no route-shaped label at all — the extractor still produces a Signal
+# (an alert exists), just with route_template=None, rather than silently dropping it. The
+# matcher (telltale/match.py), not this extractor, is what decides a routeless signal can never
+# satisfy any route.
+- path: prometheus/03_no_route_label/rules.yaml
+  line: 4
+  route_template: null
+  method: null
+  status_code: null
+  signal_type: alert
+
+# 04_decoy_recording_rules_only: every rule uses `record:`, not `alert:` — recording rules,
+# not alerts. Zero expected entries on purpose, this group's pure-decoy fixture.
+
+# --- grafana ---
+
+- path: grafana/01_modern_flat_panel/dashboard.json
+  line: 9
+  route_template: /orders
+  method: GET
+  status_code: null
+  signal_type: metric
+- path: grafana/01_modern_flat_panel/dashboard.json
+  line: 20
+  route_template: /orders
+  method: POST
+  status_code: null
+  signal_type: metric
+
+- path: grafana/02_legacy_row_nested_panel/dashboard.json
+  line: 12
+  route_template: /orders/{id}
+  method: GET
+  status_code: null
+  signal_type: metric
+
+- path: grafana/03_status_code/dashboard.json
+  line: 7
+  route_template: /orders
+  method: null
+  status_code: "500"
+  signal_type: metric
+
+# 04_decoy_loki_panel: a Loki-backed panel whose query field is also named "expr" and whose
+# LogQL stream selector uses the same {label="value"} shape PromQL does — including a
+# route-shaped label, on purpose. Zero expected entries: this is the real false-positive risk
+# found and fixed in grafana.py this session (_is_explicitly_non_prometheus), not a synthetic
+# worry — this fixture is what would have caught it.
+
+# --- otel ---
+
+- path: otel/01_traces_route/collector.yaml
+  line: 10
+  route_template: /orders
+  method: null
+  status_code: null
+  signal_type: trace
+- path: otel/01_traces_route/collector.yaml
+  line: 10
+  route_template: /orders/{id}
+  method: null
+  status_code: null
+  signal_type: trace
+
+- path: otel/02_metrics_status_code/collector.yaml
+  line: 9
+  route_template: /orders
+  method: null
+  status_code: "500"
+  signal_type: metric
+
+- path: otel/03_logs_method/collector.yaml
+  line: 9
+  route_template: /orders/{id}
+  method: DELETE
+  status_code: null
+  signal_type: log
+
+# 04_decoy_unreferenced_processor: a real filter processor with a real route condition, defined
+# under processors: but never referenced by any service.pipelines entry — dead config, zero
+# expected entries.
+#
+# 05_decoy_non_filter_processor: a `resource/http_routes` processor, genuinely wired into the
+# traces pipeline, whose content happens to look route-shaped — but it isn't a `filter`
+# processor, so its content must never become evidence. Zero expected entries.

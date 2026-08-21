@@ -1,0 +1,25 @@
+receivers:
+  otlp:
+    protocols:
+      grpc: {}
+
+processors:
+  batch: {}
+  # Defined but never wired into service.pipelines below — dead config. A collector engineer
+  # added this while testing a change and never removed it; it has no effect on the deployed
+  # pipeline, so it must not count as real evidence of route coverage.
+  filter/unused_http_routes:
+    traces:
+      span:
+        - 'attributes["http.route"] == "/orders"'
+
+exporters:
+  otlp:
+    endpoint: collector:4317
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp]

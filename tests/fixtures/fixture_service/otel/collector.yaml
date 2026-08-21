@@ -1,0 +1,22 @@
+receivers:
+  otlp:
+    protocols:
+      grpc: {}
+
+processors:
+  batch: {}
+  filter/http_routes:
+    traces:
+      span:
+        - 'attributes["http.route"] == "/todos/{id}"'
+
+exporters:
+  otlp:
+    endpoint: collector:4317
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch, filter/http_routes]
+      exporters: [otlp]

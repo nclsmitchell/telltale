@@ -1,0 +1,28 @@
+receivers:
+  otlp:
+    protocols:
+      grpc: {}
+
+processors:
+  # Not a filter processor — a resource processor happens to be named/shaped similarly and is
+  # genuinely wired in below, but it is not the `filter` processor type this parser reads, so
+  # its content (even though it superficially mentions routes) must not become evidence.
+  resource/http_routes:
+    traces:
+      span:
+        - 'attributes["http.route"] == "/orders"'
+    attributes:
+      - key: deployment.environment
+        value: production
+        action: insert
+
+exporters:
+  otlp:
+    endpoint: collector:4317
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [resource/http_routes]
+      exporters: [otlp]

@@ -1,0 +1,27 @@
+{
+  "title": "Orders Service",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Orders list request rate",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "rate(http_requests_total{route=\"/orders\", method=\"GET\"}[5m])",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Orders create request rate",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "rate(http_requests_total{route=\"/orders\", method=\"POST\"}[5m])",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}

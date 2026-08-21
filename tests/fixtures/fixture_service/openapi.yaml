@@ -1,0 +1,37 @@
+openapi: 3.1.0
+info:
+  title: Todo Service
+  version: "1.0"
+paths:
+  /todos:
+    get:
+      operationId: listTodos
+      responses:
+        "200":
+          description: ok
+        "5XX":
+          description: server error
+    post:
+      operationId: createTodo
+      responses:
+        "201":
+          description: created
+  /todos/{id}:
+    get:
+      operationId: getTodo
+      responses:
+        "200":
+          description: ok
+        "404":
+          description: not found
+    delete:
+      operationId: deleteTodo
+      responses:
+        "204":
+          description: deleted
+  /healthz:
+    get:
+      operationId: healthCheck
+      responses:
+        "200":
+          description: ok

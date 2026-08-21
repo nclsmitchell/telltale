@@ -1,0 +1,23 @@
+receivers:
+  otlp:
+    protocols:
+      grpc: {}
+
+processors:
+  filter/http_logs:
+    logs:
+      log_record:
+        - >-
+          attributes["http.route"] == "/orders/{id}" and
+          attributes["http.method"] == "DELETE"
+
+exporters:
+  otlp:
+    endpoint: collector:4317
+
+service:
+  pipelines:
+    logs:
+      receivers: [otlp]
+      processors: [filter/http_logs]
+      exporters: [otlp]

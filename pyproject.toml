@@ -1,0 +1,71 @@
+[project]
+name = "foretop-telltale"
+version = "0.1.0"
+description = "Compares an OpenAPI contract with the telemetry a service actually emits, and produces a route-by-route gap list before an incident finds it for you."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = [
+    "typer>=0.15",
+    "rich>=13.9",
+    "pathspec>=0.12",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+telltale = "telltale.__main__:app"
+# uv's `uvx <name>` runs the entry point matching the distribution name by default (no `--from`
+# needed) — apps/telltale/action.yml (Session 14) and the mirror's own README both promise
+# exactly `uvx foretop-telltale check .`, so that name needs its own script pointing at the
+# same app, not just `telltale`. Same fix apps/ebb/pyproject.toml already has for the identical
+# situation — found here by actually building the wheel and inspecting entry_points.txt, not
+# just assumed to already be right because ebb's copy of this comment existed.
+foretop-telltale = "telltale.__main__:app"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "types-pyyaml>=6.0",
+    "mypy>=2.3.0",
+    "ruff>=0.16.2",
+]
+
+# No [tool.uv.sources]/foretop-keel here, unlike the monorepo's own copy of this file — this is
+# the mirror-specific pyproject.toml (scripts/sync-telltale-mirror.sh copies this file instead
+# of apps/telltale/pyproject.toml). keel.git_ref/keel.collect.{line_tracking,walk} are vendored
+# as a real sibling package at src/keel/ instead (see the sync script's own comment for why:
+# no published foretop-keel PyPI package exists yet). module-name as a list is real, supported
+# uv_build syntax for a project whose wheel contains more than one top-level package — verified
+# live against uv's own build-backend docs this session, not guessed.
+[tool.uv.build-backend]
+module-name = ["telltale", "keel"]
+
+[build-system]
+requires = ["uv_build>=0.11.32,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["tests/fixtures", "tests/golden"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "B", "A", "C4", "SIM", "TCH", "RUF"]
+
+[tool.ruff.lint.isort]
+# keel is vendored as a sibling package under src/ (same root as telltale itself), which ruff's
+# own isort would otherwise auto-detect as first-party regardless of known-first-party — an
+# explicit known-third-party pin keeps it grouped as third-party, matching the import order the
+# vendored files already have as copied verbatim from the monorepo (where keel genuinely is a
+# third-party workspace dependency). Without this, ruff would demand a reorder the sync script
+# doesn't perform.
+known-third-party = ["keel"]
+known-first-party = ["telltale"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+
+[tool.pytest.ini_options]
+addopts = "-ra"

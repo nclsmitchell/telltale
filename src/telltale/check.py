@@ -1,0 +1,108 @@
+from pathlib import Path
+
+from telltale.git_ref import checkout_ref, merge_base, toplevel
+from telltale.grafana import parse_grafana_dashboard
+from telltale.match import match
+from telltale.models import Matrix, Signal, SignalSet, SignalType
+from telltale.openapi import parse_openapi
+from telltale.otel import parse_otel_collector_config
+from telltale.prometheus import parse_prometheus_rules
+from telltale.walk import iter_files
+
+# specs/telltale.md DEC-05: "Config path + autodetect... spec generation is a rabbit hole" —
+# telltale only ever looks for a spec, it never generates one. Checked in this order at the
+# repo root only (autodetect means "the obvious place," not a deep search).
+_SPEC_CANDIDATES = (
+    "openapi.yaml",
+    "openapi.yml",
+    "openapi.json",
+    "swagger.yaml",
+    "swagger.yml",
+    "swagger.json",
+)
+
+# Every signal type an extractor exists for, as of this session — this is what makes a route
+# genuinely `absent` (an extractor ran across the whole repo and found nothing) rather than
+# `ambiguous` (no extractor for that type exists at all). Established in Session 9 for ALERT
+# and unchanged in shape since: attempted-ness is a property of "does this class of extractor
+# exist," not "did this particular repo happen to have a matching file."
+_ATTEMPTED_TYPES = frozenset(
+    {SignalType.ALERT, SignalType.METRIC, SignalType.LOG, SignalType.TRACE}
+)
+
+
+class NoSpecFoundError(Exception):
+    pass
+
+
+def autodetect_spec_path(root: Path) -> Path | None:
+    for candidate in _SPEC_CANDIDATES:
+        path = root / candidate
+        if path.is_file():
+            return path
+    return None
+
+
+def run_check(root: Path, spec_path: Path | None = None) -> Matrix:
+    """Find the spec -> parse routes -> walk the repo for Prometheus rules, OTel Collector
+    config, and Grafana dashboards -> parse signals -> match. Session 9 had only the
+    Prometheus/ALERT extractor; Session 11 adds OTel (LOG/METRIC/TRACE, narrow — see
+    telltale/otel.py) and Grafana (METRIC). All four SignalTypes are now in
+    _ATTEMPTED_TYPES, so a route with no matching evidence is honestly `absent`, not
+    `ambiguous` — every type now has at least one real extractor that ran.
+    """
+    root = root.resolve()
+    resolved_spec = spec_path.resolve() if spec_path else autodetect_spec_path(root)
+    if resolved_spec is None:
+        raise NoSpecFoundError(
+            f"No OpenAPI spec found at {root} (tried {', '.join(_SPEC_CANDIDATES)}). "
+            "Pass --spec to point at one explicitly."
+        )
+
+    routes = parse_openapi(resolved_spec)
+
+    signals: list[Signal] = []
+    for path in iter_files(root):
+        if path == resolved_spec:
+            continue
+        if path.suffix in (".yaml", ".yml"):
+            signals.extend(parse_prometheus_rules(path))
+            signals.extend(parse_otel_collector_config(path))
+        elif path.suffix == ".json":
+            signals.extend(parse_grafana_dashboard(path))
+
+    signal_set = SignalSet(signals=tuple(signals), attempted_types=_ATTEMPTED_TYPES)
+    return match(routes, signal_set)
+
+
+def run_check_at_merge_base(root: Path, ref: str, spec_path: Path | None = None) -> Matrix:
+    """Runs the full pipeline against the merge-base commit of the current checkout and `ref`
+    — DEC-04: "fail on regression... vs the merge base," not vs `ref`'s current tip, which can
+    have moved since a PR branched. Uses a real temporary git worktree (telltale/git_ref.py) so
+    the walker sees exactly what a normal checkout would; never touches the caller's own
+    working tree or index.
+
+    `root` may be any subdirectory of a larger repository (e.g. `telltale check apps/telltale`
+    inside a monorepo, exactly the shape this repo's own CI would use) — `git worktree add`
+    always materializes the *whole* repository, never a subtree, so the offset between `root`
+    and the repo's toplevel is computed once and re-applied inside the new worktree. Caught
+    before shipping, not after: an earlier version of this function scanned the worktree's own
+    root regardless of where `root` actually was, which happened to work only because every
+    test so far had `root` equal to the repo's toplevel.
+    """
+    root = root.resolve()
+    repo_root = toplevel(root)
+    offset = root.relative_to(repo_root)
+    base_commit = merge_base(root, ref)
+    with checkout_ref(root, base_commit) as worktree_toplevel:
+        worktree_root = worktree_toplevel / offset
+        relative_spec = None
+        if spec_path is not None:
+            try:
+                relative_spec = worktree_root / spec_path.resolve().relative_to(root)
+            except ValueError:
+                # spec_path isn't inside root at all (an unusual, explicit --spec pointing
+                # elsewhere) — nothing sensible to resolve inside the worktree, so fall back
+                # to autodetection there instead of guessing at a path that can't exist.
+                relative_spec = None
+        return run_check(worktree_root, spec_path=relative_spec)
