@@ -11,6 +11,16 @@ dependencies = [
     "rich>=13.9",
     "pathspec>=0.12",
     "pyyaml>=6.0",
+    # keel.finding's own dependency — vendored into src/keel/finding.py by
+    # scripts/sync-mirror.sh since Session 26, when telltale started emitting the
+    # suite-wide Finding schema for --format json. Not needed by the monorepo's own
+    # apps/telltale/pyproject.toml, which gets it transitively via foretop-keel.
+    "pydantic>=2.9",
+    # keel.report's/keel.gate's own dependency (--report, --gate) — a real gap found
+    # consolidating the four sync scripts into scripts/sync-mirror.sh: neither module had ever
+    # been vendored before, despite apps/telltale/src/telltale/cli.py importing both since
+    # H1/H6/H8.
+    "httpx>=0.28",
 ]
 
 [project.scripts]
@@ -32,7 +42,7 @@ dev = [
 ]
 
 # No [tool.uv.sources]/foretop-keel here, unlike the monorepo's own copy of this file — this is
-# the mirror-specific pyproject.toml (scripts/sync-telltale-mirror.sh copies this file instead
+# the mirror-specific pyproject.toml (scripts/sync-mirror.sh copies this file instead
 # of apps/telltale/pyproject.toml). keel.git_ref/keel.collect.{line_tracking,walk} are vendored
 # as a real sibling package at src/keel/ instead (see the sync script's own comment for why:
 # no published foretop-keel PyPI package exists yet). module-name as a list is real, supported

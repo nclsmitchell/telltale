@@ -7,7 +7,7 @@
 #
 # Identical logic to ../../scripts/upsert_pr_comment.sh (ebb's own copy) — duplicated, not
 # imported, per docs/adr/0002: every app must be standalone-copyable into its own public
-# mirror one day (see apps/ebb's scripts/sync-ebb-mirror.sh precedent), so this app's action
+# mirror one day (see scripts/sync-mirror.sh's own handling of ebb as a precedent), so this app's action
 # can't depend on a monorepo-root file that won't exist once telltale gets a mirror of its own.
 set -euo pipefail
 

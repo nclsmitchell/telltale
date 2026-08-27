@@ -119,3 +119,18 @@ def test_regressions_section_renders_when_present() -> None:
 
     assert "### Regressions vs merge base" in output
     assert "**1 regression(s)** vs merge base." in output
+
+
+def test_a_pipe_in_a_route_template_cannot_break_the_table_row() -> None:
+    """Regression, Session 30: before keel.render.markdown.escape_cell was wired in here, a
+    route template containing a literal `|` silently added a column to its own row."""
+    matrix = match(
+        RouteSet(routes=(make_route(path_template="/a|b"),)),
+        SignalSet(signals=(), attempted_types=frozenset({SignalType.ALERT})),
+    )
+
+    line = next(line for line in render_markdown(matrix).splitlines() if "/a" in line)
+
+    assert "/a\\|b" in line
+    # Route-level table is Method + Route + one column per SignalType.
+    assert line.count("|") - line.count("\\|") == 3 + len(SignalType)

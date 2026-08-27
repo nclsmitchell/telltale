@@ -1,7 +1,6 @@
 from collections import defaultdict
-from io import StringIO
 
-from rich.console import Console
+from keel.render.terminal import render_tables
 from rich.table import Table
 
 from telltale.models import CoverageCell, CoverageStatus, Matrix, Route, SignalType
@@ -36,19 +35,11 @@ def render_terminal(matrix: Matrix, *, no_color: bool = False) -> str:
     route_level = [c for c in matrix.cells if c.error_mode is None]
     error_mode = [c for c in matrix.cells if c.error_mode is not None]
 
-    buffer = StringIO()
-    console = Console(
-        file=buffer,
-        width=120,
-        no_color=no_color,
-        highlight=not no_color,
-        force_terminal=not no_color,
-    )
-    console.print(_route_level_table(route_level, no_color))
+    tables = [_route_level_table(route_level, no_color)]
     if error_mode:
-        console.print(_error_mode_table(error_mode, no_color))
-    console.print(_summary_line(matrix, len({c.route for c in route_level})))
-    return buffer.getvalue()
+        tables.append(_error_mode_table(error_mode, no_color))
+    summary = _summary_line(matrix, len({c.route for c in route_level}))
+    return render_tables(tables, summary, no_color=no_color)
 
 
 def _route_level_table(cells: list[CoverageCell], no_color: bool) -> Table:
@@ -110,17 +101,8 @@ def render_regressions(regressions: tuple[Regression, ...], *, no_color: bool = 
             before_after if no_color else f"[red]{before_after}[/red]",
         )
 
-    buffer = StringIO()
-    console = Console(
-        file=buffer,
-        width=120,
-        no_color=no_color,
-        highlight=not no_color,
-        force_terminal=not no_color,
-    )
-    console.print(table)
-    console.print(f"{len(regressions)} regression(s) vs merge base")
-    return buffer.getvalue()
+    summary = f"{len(regressions)} regression(s) vs merge base"
+    return render_tables([table], summary, no_color=no_color)
 
 
 def _summary_line(matrix: Matrix, route_count: int) -> str:

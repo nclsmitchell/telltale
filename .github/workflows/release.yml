@@ -1,7 +1,7 @@
 name: Release
 
 # PyPI trusted publishing: no API token lives in CI, ever. Configure the trusted publisher on
-# PyPI's project settings page with: owner nclsmitchell, repository telltale, workflow
+# PyPI's project settings page with: owner foretop-dev, repository telltale, workflow
 # release.yml, environment pypi. Triggered by publishing a GitHub Release (a deliberate human
 # action), not by every tag push. Copied into the mirror as .github/workflows/release.yml —
 # see scripts/mirror-workflows/telltale-ci.yml for why this file is named telltale-release.yml

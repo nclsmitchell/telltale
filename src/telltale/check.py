@@ -43,13 +43,19 @@ def autodetect_spec_path(root: Path) -> Path | None:
     return None
 
 
-def run_check(root: Path, spec_path: Path | None = None) -> Matrix:
+def run_check_full(root: Path, spec_path: Path | None = None) -> tuple[Matrix, SignalSet]:
     """Find the spec -> parse routes -> walk the repo for Prometheus rules, OTel Collector
     config, and Grafana dashboards -> parse signals -> match. Session 9 had only the
     Prometheus/ALERT extractor; Session 11 adds OTel (LOG/METRIC/TRACE, narrow — see
     telltale/otel.py) and Grafana (METRIC). All four SignalTypes are now in
     _ATTEMPTED_TYPES, so a route with no matching evidence is honestly `absent`, not
     `ambiguous` — every type now has at least one real extractor that ran.
+
+    Returns the `SignalSet` alongside the `Matrix` — `run_check` (below) discards it, since
+    every existing caller only ever needed the match result, but `telltale.triage` needs
+    `signals.signals` itself (not just what it matched to) to tell "zero telemetry configured
+    anywhere in this repo" apart from "telemetry exists, just not for this route," which the
+    Matrix alone can't distinguish at the whole-repo level.
     """
     root = root.resolve()
     resolved_spec = spec_path.resolve() if spec_path else autodetect_spec_path(root)
@@ -72,7 +78,14 @@ def run_check(root: Path, spec_path: Path | None = None) -> Matrix:
             signals.extend(parse_grafana_dashboard(path))
 
     signal_set = SignalSet(signals=tuple(signals), attempted_types=_ATTEMPTED_TYPES)
-    return match(routes, signal_set)
+    return match(routes, signal_set), signal_set
+
+
+def run_check(root: Path, spec_path: Path | None = None) -> Matrix:
+    """Every existing caller's own entry point, unchanged in behavior — a thin wrapper over
+    `run_check_full` that keeps its historical `Matrix`-only return shape."""
+    matrix, _signal_set = run_check_full(root, spec_path)
+    return matrix
 
 
 def run_check_at_merge_base(root: Path, ref: str, spec_path: Path | None = None) -> Matrix:

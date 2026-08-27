@@ -1,5 +1,7 @@
 from collections import defaultdict
 
+from keel.render.markdown import divider, escape_cell, row
+
 from telltale.models import CoverageCell, CoverageStatus, Matrix, Route, SignalType
 from telltale.regression import Regression
 
@@ -26,22 +28,22 @@ def render_markdown(matrix: Matrix, regressions: tuple[Regression, ...] = ()) ->
 
 def _route_level_table(cells: list[CoverageCell]) -> list[str]:
     header = ["Method", "Route", *(st.value.upper() for st in SignalType)]
-    rows = [_row(header), _divider(len(header))]
+    rows = [row(header), divider(len(header))]
 
     by_route: dict[Route, dict[SignalType, CoverageCell]] = defaultdict(dict)
     for cell in cells:
         by_route[cell.route][cell.signal_type] = cell
 
     for route, cells_by_type in by_route.items():
-        row = [route.method.value.upper(), f"`{route.path_template}`"]
-        row += [cells_by_type[st].status.value for st in SignalType]
-        rows.append(_row(row))
+        cells_out = [route.method.value.upper(), f"`{escape_cell(route.path_template)}`"]
+        cells_out += [cells_by_type[st].status.value for st in SignalType]
+        rows.append(row(cells_out))
     return rows
 
 
 def _error_mode_table(cells: list[CoverageCell]) -> list[str]:
     header = ["Method", "Route", "Code", *(st.value.upper() for st in SignalType)]
-    rows = [_row(header), _divider(len(header))]
+    rows = [row(header), divider(len(header))]
 
     by_key: dict[tuple[Route, str], dict[SignalType, CoverageCell]] = defaultdict(dict)
     for cell in cells:
@@ -49,23 +51,27 @@ def _error_mode_table(cells: list[CoverageCell]) -> list[str]:
         by_key[(cell.route, cell.error_mode)][cell.signal_type] = cell
 
     for (route, error_mode), cells_by_type in by_key.items():
-        row = [route.method.value.upper(), f"`{route.path_template}`", error_mode]
-        row += [cells_by_type[st].status.value for st in SignalType]
-        rows.append(_row(row))
+        cells_out = [
+            route.method.value.upper(),
+            f"`{escape_cell(route.path_template)}`",
+            escape_cell(error_mode),
+        ]
+        cells_out += [cells_by_type[st].status.value for st in SignalType]
+        rows.append(row(cells_out))
     return rows
 
 
 def _regressions_table(regressions: tuple[Regression, ...]) -> list[str]:
     header = ["Method", "Route", "Signal", "Error mode", "Before", "After"]
-    rows = [_row(header), _divider(len(header))]
+    rows = [row(header), divider(len(header))]
     for regression in regressions:
         rows.append(
-            _row(
+            row(
                 [
                     regression.method.value.upper(),
-                    f"`{regression.path_template}`",
+                    f"`{escape_cell(regression.path_template)}`",
                     regression.signal_type.value.upper(),
-                    regression.error_mode or "—",
+                    escape_cell(regression.error_mode) if regression.error_mode else "—",
                     regression.before.value,
                     regression.after.value,
                 ]
@@ -74,14 +80,6 @@ def _regressions_table(regressions: tuple[Regression, ...]) -> list[str]:
     rows.append("")
     rows.append(f"**{len(regressions)} regression(s)** vs merge base.")
     return rows
-
-
-def _row(cells: list[str]) -> str:
-    return "| " + " | ".join(cells) + " |"
-
-
-def _divider(column_count: int) -> str:
-    return "|" + "---|" * column_count
 
 
 def _summary_line(matrix: Matrix, route_count: int) -> str:

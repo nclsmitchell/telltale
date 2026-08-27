@@ -24,7 +24,7 @@ GitHub annotation would use. `telltale check --help` lists everything.
 ## Use it as a GitHub Action
 
 ```yaml
-- uses: nclsmitchell/telltale@main
+- uses: foretop-dev/telltale@main
   with:
     base: ${{ github.event.pull_request.base.sha }} # default; empty string disables the gate
 ```
@@ -36,7 +36,7 @@ comment by an HTML marker and edits it — never posts a second one on repeat pu
 ## License
 
 Apache-2.0. This file tracks build status below; the source-of-truth product spec lives in the
-private monorepo this is mirrored from (see `scripts/sync-telltale-mirror.sh` there).
+private monorepo this is mirrored from (see `scripts/sync-mirror.sh` there).
 
 ## Status
 
@@ -177,7 +177,7 @@ more machinery than this parser's "good enough, not semantically perfect" scope 
 mirroring `apps/ebb`'s own Session 8 pattern exactly. Not yet actually published: PyPI project
 creation and trusted-publisher configuration were always the user's job, not this session's
 (same NEXT_STEPS.md Track A split ebb's own `docs/adr/0002-ebb-public-mirror.md` already
-documents), and this session stopped short of creating a real `nclsmitchell/telltale` repo.
+documents), and this session stopped short of creating a real `foretop-dev/telltale` repo.
 
 - `.github/workflows/telltale-release.yml` (this monorepo) and
   `scripts/mirror-workflows/telltale-{ci,release}.yml` (copied into the mirror as `ci.yml`/
