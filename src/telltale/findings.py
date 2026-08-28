@@ -232,7 +232,7 @@ def _detail_md_for(cell: CoverageCell, is_regressed: bool) -> str:
             "route's own definition — what was checked, not what was found."
         )
     return (
-        f"A `{signal}` signal was found but could not be attributed to this operation with "
-        "confidence. Reported as unknown rather than present: a false `present` is worse than a "
-        "false `absent` (specs/telltale.md)."
+        f"`{signal}` coverage could not be determined because collection was incomplete or no "
+        "extractor could establish an answer. Reported as unknown, never as confirmed absence "
+        "or coverage (specs/telltale.md)."
     )

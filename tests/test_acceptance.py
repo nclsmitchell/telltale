@@ -1,7 +1,11 @@
 import shutil
 from pathlib import Path
 
-from telltale.check import run_check
+import pytest
+from keel.finding import Verdict
+
+from telltale.check import run_check, run_check_full
+from telltale.findings import to_findings
 from telltale.models import CoverageStatus, HttpMethod, SignalType
 
 FIXTURE_SERVICE = Path(__file__).parent / "fixtures" / "fixture_service"
@@ -160,3 +164,79 @@ def sorted_cells(matrix):  # type: ignore[no-untyped-def]
             c.error_mode or "",
         ),
     )
+
+
+def write_minimal_service(tmp_path: Path) -> Path:
+    service = tmp_path / "service"
+    service.mkdir()
+    (service / "openapi.yaml").write_text(
+        'paths: {"/healthz": {"get": {"responses": {"200": {}}}}}'
+    )
+    return service
+
+
+def test_malformed_signal_yaml_produces_unknown_never_false_absence(tmp_path: Path) -> None:
+    service = write_minimal_service(tmp_path)
+    (service / "rules.yaml").write_text("{ not: valid: yaml: [")
+
+    with pytest.warns(UserWarning):
+        matrix, signal_set = run_check_full(service)
+
+    assert signal_set.attempted_types == frozenset()
+    for signal_type in SignalType:
+        assert (
+            status_of(matrix, "/healthz", HttpMethod.GET, signal_type) is CoverageStatus.AMBIGUOUS
+        )
+    assert {finding.verdict for finding in to_findings(matrix, (), service)} == {Verdict.UNKNOWN}
+
+
+def test_malformed_grafana_json_only_invalidates_metric_absence(tmp_path: Path) -> None:
+    service = write_minimal_service(tmp_path)
+    (service / "dashboard.json").write_text('{"panels": [}')
+
+    with pytest.warns(UserWarning):
+        matrix, signal_set = run_check_full(service)
+
+    assert SignalType.METRIC not in signal_set.attempted_types
+    assert (
+        status_of(matrix, "/healthz", HttpMethod.GET, SignalType.METRIC) is CoverageStatus.AMBIGUOUS
+    )
+    for signal_type in (SignalType.ALERT, SignalType.LOG, SignalType.TRACE):
+        assert status_of(matrix, "/healthz", HttpMethod.GET, signal_type) is CoverageStatus.ABSENT
+
+
+def test_collection_warning_names_the_file_without_echoing_customer_content(tmp_path: Path) -> None:
+    service = write_minimal_service(tmp_path)
+    secret_marker = "customer-secret-must-not-appear"
+    malformed = service / "rules.yaml"
+    malformed.write_text(f"{{ {secret_marker}: [")
+
+    with pytest.warns(UserWarning) as caught:
+        run_check_full(service)
+
+    assert len(caught) == 1
+    message = str(caught[0].message)
+    assert str(malformed) in message
+    assert secret_marker not in message
+
+
+def test_confirmed_evidence_stays_present_when_another_signal_file_is_malformed(
+    tmp_path: Path,
+) -> None:
+    service = write_minimal_service(tmp_path)
+    (service / "rules.yaml").write_text(
+        """
+        groups:
+          - name: health
+            rules:
+              - alert: HealthDown
+                expr: up{route="/healthz"} == 0
+        """
+    )
+    (service / "broken.yaml").write_text("{ not: valid: yaml: [")
+
+    with pytest.warns(UserWarning):
+        matrix, signal_set = run_check_full(service)
+
+    assert SignalType.ALERT not in signal_set.attempted_types
+    assert status_of(matrix, "/healthz", HttpMethod.GET, SignalType.ALERT) is CoverageStatus.PRESENT

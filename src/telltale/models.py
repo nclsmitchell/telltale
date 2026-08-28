@@ -83,11 +83,10 @@ class Signal:
 
 @dataclass(frozen=True, slots=True)
 class SignalSet:
-    """`attempted_types` records which SignalTypes an extractor actually ran for, independent
-    of whether it found anything — this is the field that keeps a Slice 1 scan honest. Without
-    it, a route with zero log/metric/trace signals (because no extractor for those exists yet)
-    would be indistinguishable from a route an extractor genuinely checked and found nothing
-    for; the former must be `ambiguous`, the latter `absent` (specs/telltale.md: "never claim
+    """`attempted_types` records which SignalTypes were collected completely enough to assert
+    absence. A type is omitted when no extractor exists or any eligible input failed to parse.
+    Confirmed signals may still prove individual cells present despite an incomplete type; an
+    unmatched cell is then `ambiguous`, never falsely `absent` (specs/telltale.md: "never claim
     coverage that does not exist... ambiguous is its own outcome")."""
 
     signals: tuple[Signal, ...]

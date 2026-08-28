@@ -156,6 +156,8 @@ def test_ambiguous_is_unknown_and_never_clear() -> None:
     assert findings[0].verdict is Verdict.UNKNOWN
     assert findings[0].verdict is not Verdict.CLEAR
     assert findings[0].confidence is Confidence.AMBIGUOUS
+    assert "collection was incomplete" in findings[0].detail_md
+    assert "signal was found" not in findings[0].detail_md
 
 
 def test_a_regressed_cell_is_break() -> None:

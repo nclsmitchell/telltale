@@ -1,4 +1,9 @@
+import json
+import warnings
 from pathlib import Path
+
+import yaml
+from keel.collect.line_tracking import parse_with_lines
 
 from telltale.git_ref import checkout_ref, merge_base, toplevel
 from telltale.grafana import parse_grafana_dashboard
@@ -29,10 +34,40 @@ _SPEC_CANDIDATES = (
 _ATTEMPTED_TYPES = frozenset(
     {SignalType.ALERT, SignalType.METRIC, SignalType.LOG, SignalType.TRACE}
 )
+_YAML_SIGNAL_TYPES = frozenset(SignalType)
+_JSON_SIGNAL_TYPES = frozenset({SignalType.METRIC})
 
 
 class NoSpecFoundError(Exception):
     pass
+
+
+class SignalCollectionWarning(UserWarning):
+    """A supported signal file could not be parsed, so absence is not knowable."""
+
+
+def _signal_document_is_parseable(path: Path) -> bool:
+    """Validate syntax without leaking document content into the warning.
+
+    Grafana inputs are JSON, so validate them with the standard JSON parser rather than
+    accepting YAML-only syntax merely because the line-tracking loader can read both formats.
+    YAML inputs use the same line-tracking parser as the Prometheus and OTel extractors.
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+        if path.suffix == ".json":
+            json.loads(text)
+        else:
+            parse_with_lines(text)
+    except (OSError, UnicodeError, json.JSONDecodeError, yaml.YAMLError) as exc:
+        warnings.warn(
+            f"{path}: supported signal input could not be parsed ({type(exc).__name__}); "
+            "unproven coverage is unknown",
+            SignalCollectionWarning,
+            stacklevel=2,
+        )
+        return False
+    return True
 
 
 def autodetect_spec_path(root: Path) -> Path | None:
@@ -48,8 +83,9 @@ def run_check_full(root: Path, spec_path: Path | None = None) -> tuple[Matrix, S
     config, and Grafana dashboards -> parse signals -> match. Session 9 had only the
     Prometheus/ALERT extractor; Session 11 adds OTel (LOG/METRIC/TRACE, narrow — see
     telltale/otel.py) and Grafana (METRIC). All four SignalTypes are now in
-    _ATTEMPTED_TYPES, so a route with no matching evidence is honestly `absent`, not
-    `ambiguous` — every type now has at least one real extractor that ran.
+    _ATTEMPTED_TYPES. A type remains attempted only when every eligible input was parsed
+    successfully; one malformed supported input makes unproven cells `ambiguous`, never
+    falsely `absent`. Confirmed evidence from other valid files can still be `present`.
 
     Returns the `SignalSet` alongside the `Matrix` — `run_check` (below) discards it, since
     every existing caller only ever needed the match result, but `telltale.triage` needs
@@ -68,16 +104,23 @@ def run_check_full(root: Path, spec_path: Path | None = None) -> tuple[Matrix, S
     routes = parse_openapi(resolved_spec)
 
     signals: list[Signal] = []
+    attempted_types = set(_ATTEMPTED_TYPES)
     for path in iter_files(root):
         if path == resolved_spec:
             continue
         if path.suffix in (".yaml", ".yml"):
+            if not _signal_document_is_parseable(path):
+                attempted_types.difference_update(_YAML_SIGNAL_TYPES)
+                continue
             signals.extend(parse_prometheus_rules(path))
             signals.extend(parse_otel_collector_config(path))
         elif path.suffix == ".json":
+            if not _signal_document_is_parseable(path):
+                attempted_types.difference_update(_JSON_SIGNAL_TYPES)
+                continue
             signals.extend(parse_grafana_dashboard(path))
 
-    signal_set = SignalSet(signals=tuple(signals), attempted_types=_ATTEMPTED_TYPES)
+    signal_set = SignalSet(signals=tuple(signals), attempted_types=frozenset(attempted_types))
     return match(routes, signal_set), signal_set
 
 

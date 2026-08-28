@@ -20,17 +20,17 @@ def match(routes: RouteSet, signals: SignalSet) -> Matrix:
     4xx/5xx code for the second):
 
     Route-level (Session 9): for each (route, signal_type), three-state:
-      - AMBIGUOUS when signal_type isn't in signals.attempted_types: no extractor ran for it,
-        so this scan has no basis to claim present OR absent. This is the whole point of
-        attempted_types: without it, "no extractor exists yet" and "extractor ran, found
-        nothing" would be indistinguishable, and the matrix would silently overclaim absence.
       - PRESENT when at least one signal of that type has a route_template that normalizes to
         the same thing as the route's own path_template, AND (the signal has no method label,
         or its method matches the route's) — without the method check, an alert scoped to
         GET /todos would also mark POST /todos "present" (same path template, no method to
         tell them apart), which is exactly the false `present` specs/telltale.md calls worse
         than a false `absent`.
-      - ABSENT when an extractor ran for that type and nothing matched this route.
+      - AMBIGUOUS when nothing matched and signal_type isn't in signals.attempted_types: no
+        extractor ran for it, or at least one eligible input failed, so this scan cannot prove
+        absence. Evidence is evaluated first because a valid file can still prove a cell
+        present even when a different file failed collection.
+      - ABSENT when collection completed for that type and nothing matched this route.
 
     Error-mode (DEC-03, Session 12 — "the actual differentiator"): the same three-state
     question, once per documented 4xx/5xx response code, additionally requiring the matching
@@ -69,15 +69,6 @@ def _cell_for(
     attempted_types: frozenset[SignalType],
     error_mode: str | None,
 ) -> CoverageCell:
-    if signal_type not in attempted_types:
-        return CoverageCell(
-            route=route,
-            signal_type=signal_type,
-            status=CoverageStatus.AMBIGUOUS,
-            evidence=(),
-            error_mode=error_mode,
-        )
-
     normalized_route = normalize_path_template(route.path_template)
     evidence = tuple(
         signal
@@ -87,7 +78,12 @@ def _cell_for(
         and (signal.method is None or signal.method.lower() == route.method.value)
         and (error_mode is None or signal.status_code == error_mode)
     )
-    status = CoverageStatus.PRESENT if evidence else CoverageStatus.ABSENT
+    if evidence:
+        status = CoverageStatus.PRESENT
+    elif signal_type not in attempted_types:
+        status = CoverageStatus.AMBIGUOUS
+    else:
+        status = CoverageStatus.ABSENT
     return CoverageCell(
         route=route,
         signal_type=signal_type,
