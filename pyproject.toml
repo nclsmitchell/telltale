@@ -1,6 +1,6 @@
 [project]
 name = "foretop-telltale"
-version = "0.1.0"
+version = "0.1.1"
 description = "Compares an OpenAPI contract with the telemetry a service actually emits, and produces a route-by-route gap list before an incident finds it for you."
 readme = "README.md"
 requires-python = ">=3.12"
