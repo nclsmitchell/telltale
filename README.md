@@ -34,7 +34,7 @@ Exit code `2` means the check itself failed.
 ## GitHub Action
 
 ```yaml
-- uses: foretop-dev/telltale@v0.1.1
+- uses: foretop-dev/telltale@v0.1.2
   with:
     base: ${{ github.event.pull_request.base.sha }}
 ```
