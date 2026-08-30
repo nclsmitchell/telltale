@@ -1,8 +1,6 @@
 name: "foretop telltale — observability coverage scan"
 description: >-
-  Compares an OpenAPI contract against the telemetry a service actually ships (Prometheus
-  alert rules, an OTel Collector config, Grafana dashboards), and fails the check only when
-  coverage that existed at the merge base is gone now (DEC-04) — never an absolute threshold.
+  Detects pull requests that remove established OpenAPI observability coverage.
 author: "foretop"
 branding:
   icon: "radio"
