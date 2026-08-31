@@ -47,7 +47,7 @@ runs:
   using: "composite"
   steps:
     - name: Install uv
-      uses: astral-sh/setup-uv@v9.0.0
+      uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d  # v10.0.1
 
     - name: Check and emit PR annotations
       id: check
@@ -61,7 +61,7 @@ runs:
         if [ -n "${{ inputs.base }}" ]; then
           args+=(--base "${{ inputs.base }}")
         fi
-        uvx foretop-telltale==0.1.2 "${args[@]}"
+        uvx foretop-telltale==0.2.0 "${args[@]}"
         echo "exit-code=$?" >> "$GITHUB_OUTPUT"
 
     - name: Render PR comment body
@@ -79,7 +79,7 @@ runs:
         # on the same regression, which would kill this step under `set -e` before the comment
         # is ever rendered. The exit code that actually fails the job is the earlier step's.
         set +e
-        uvx foretop-telltale==0.1.2 "${args[@]}" > telltale-comment-body.md
+        uvx foretop-telltale==0.2.0 "${args[@]}" > telltale-comment-body.md
         exit 0
 
     # Find-and-edit by an HTML marker, never post a second comment on repeat pushes — see

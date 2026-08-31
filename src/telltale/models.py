@@ -1,6 +1,10 @@
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from telltale.instrumentation import AutoInstrumentation
 
 
 class HttpMethod(StrEnum):
@@ -91,6 +95,12 @@ class SignalSet:
 
     signals: tuple[Signal, ...]
     attempted_types: frozenset[SignalType]
+    auto_instrumentation: "AutoInstrumentation | None" = None
+    """The registered HTTP auto-instrumentation that made TRACE unassertable, if one was found
+    (R16). `attempted_types` records *that* a type cannot be asserted; this records *why*, for
+    the one cause that is not a parse failure — without it the triage notice would tell a
+    reader "an input could not be parsed" when nothing failed to parse at all. Optional and
+    defaulted so every existing construction of this dataclass stays valid."""
 
 
 class CoverageStatus(StrEnum):

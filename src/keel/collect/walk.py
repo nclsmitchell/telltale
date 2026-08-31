@@ -1,4 +1,4 @@
-"""Gitignore-aware, streaming file discovery with binary/size filtering.
+"""Gitignore- and foretopignore-aware, streaming file discovery with binary/size filtering.
 
 Extracted in Session 10 (CLAUDE_CODE_PLAN.md — "the extraction session") from
 apps/ebb/src/ebb/walk.py, which apps/telltale/src/telltale/walk.py had copied verbatim in
@@ -42,12 +42,18 @@ def is_binary(sample: bytes) -> bool:
     return b"\x00" in sample
 
 
-def _load_gitignore(directory: Path) -> _GitignoreSpec | None:
-    gitignore = directory / ".gitignore"
-    if not gitignore.is_file():
+# Checked in this order in every directory, in addition to .gitignore — a hand-editable,
+# gitignore-syntax file for excluding paths that ARE tracked by git (committed test fixtures,
+# vendored dirs) and so can never be excluded via .gitignore itself. Reproduced live scanning
+# this monorepo: committed test fixtures produced 3,782 of the resulting findings.
+_IGNORE_FILENAMES: tuple[str, ...] = (".gitignore", ".foretopignore")
+
+
+def _load_ignore_file(path: Path) -> _GitignoreSpec | None:
+    if not path.is_file():
         return None
     try:
-        lines = gitignore.read_text(encoding="utf-8", errors="ignore").splitlines()
+        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
     except OSError:
         return None
     return pathspec.PathSpec.from_lines("gitignore", lines)
@@ -67,14 +73,17 @@ def _is_ignored(entry: Path, is_dir: bool, specs: list[tuple[Path, _GitignoreSpe
 
 def iter_files(root: Path) -> Iterator[Path]:
     """Streaming, gitignore-aware file discovery. Yields one path at a time — never builds a
-    list of the whole tree. `.git/` is always skipped; nested `.gitignore` files are honoured
-    with rules scoped to their own subtree."""
+    list of the whole tree. `.git/` is always skipped; nested `.gitignore` and `.foretopignore`
+    files are honoured with rules scoped to their own subtree. `.foretopignore` uses the same
+    gitignore pattern syntax and excludes paths `.gitignore` cannot reach — e.g. committed test
+    fixtures, which are tracked by git and so never gitignorable."""
     root = root.resolve()
 
     def walk(directory: Path, specs: list[tuple[Path, _GitignoreSpec]]) -> Iterator[Path]:
-        own_spec = _load_gitignore(directory)
-        if own_spec is not None:
-            specs = [*specs, (directory, own_spec)]
+        own_specs = [_load_ignore_file(directory / name) for name in _IGNORE_FILENAMES]
+        new_specs = [(directory, spec) for spec in own_specs if spec is not None]
+        if new_specs:
+            specs = [*specs, *new_specs]
 
         try:
             entries = sorted(directory.iterdir())

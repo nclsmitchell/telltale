@@ -4,7 +4,10 @@ from keel.triage import Lane
 
 from telltale.match import match
 from telltale.models import (
+    CoverageCell,
+    CoverageStatus,
     HttpMethod,
+    Matrix,
     Route,
     RouteSet,
     Signal,
@@ -93,17 +96,25 @@ def test_a_regressed_cell_makes_the_whole_operation_act_now() -> None:
     assert "lost" in result.groups[0].reason
 
 
-def test_an_operation_with_no_extractor_attempted_is_review() -> None:
-    """AMBIGUOUS (no extractor for that signal type at all) is a real "we cannot say" state —
-    it must not be conflated with PLAN (an extractor ran and genuinely found nothing)."""
+def test_an_operation_reports_confirmed_absence_and_unknowns_separately() -> None:
+    """AMBIGUOUS (no extractor for that signal type at all) is a real "we cannot say" state and
+    must never be described as missing. It does not, however, cancel a *confirmed* absence
+    found alongside it: the alert extractor did run here and genuinely found nothing for this
+    route, which is actionable on its own.
+
+    R16 changed this from all-or-nothing — one ambiguous signal used to send the whole route to
+    `review`, which on the real langfuse/langfuse repo hid "nothing alerts on any of these 126
+    routes" behind "coverage could not be determined"."""
     route = make_route()
     attempted = frozenset({SignalType.ALERT})  # only one of four types has an extractor
     matrix = match(RouteSet(routes=(route,)), SignalSet(signals=(), attempted_types=attempted))
 
     result = build_triage(matrix, (), SignalSet(signals=(), attempted_types=attempted), ROOT)
 
-    assert result.groups[0].lane is Lane.REVIEW
-    assert "no extractor" in result.groups[0].reason
+    assert result.groups[0].lane is Lane.PLAN
+    assert "missing alert coverage" in result.groups[0].reason
+    assert "log, metric, trace coverage could not be determined" in result.groups[0].reason
+    assert result.groups[0].attributes["missing_signals"] == "alert"
 
 
 def test_an_operation_with_a_confirmed_absent_signal_is_plan() -> None:
@@ -166,6 +177,25 @@ def test_visibility_notice_appears_only_when_zero_signals_exist_repo_wide() -> N
     assert "visibility_notice" not in non_empty.attributes
 
 
+def test_incomplete_collection_is_not_described_as_no_telemetry_configuration() -> None:
+    """A malformed supported input makes coverage unknown; it does not prove the repo has
+    no telemetry configuration. This is the real shape in the refreshed Langfuse report."""
+    route = make_route()
+    incomplete_types = _ALL_TYPES - {SignalType.METRIC}
+    signal_set = SignalSet(signals=(), attempted_types=incomplete_types)
+    matrix = match(RouteSet(routes=(route,)), signal_set)
+
+    result = build_triage(matrix, (), signal_set, ROOT)
+
+    notice = result.attributes["visibility_notice"]
+    assert "could not be parsed" in notice
+    assert "coverage remains unknown" in notice
+    assert "No telemetry configuration" not in notice
+    assert result.groups[0].reason == (
+        "Plan · missing alert, log, trace coverage · metric coverage could not be determined"
+    )
+
+
 def test_missing_signal_chips_reflect_only_route_level_gaps() -> None:
     route = make_route(response_codes=("404",))
     signals = (make_signal("/users/{id}", signal_type=SignalType.ALERT),)
@@ -177,3 +207,75 @@ def test_missing_signal_chips_reflect_only_route_level_gaps() -> None:
     missing = result.groups[0].attributes["missing_signals"].split(",")
     assert "alert" not in missing
     assert set(missing) == {"log", "metric", "trace"}
+
+
+def test_a_route_with_both_confirmed_absence_and_an_unknown_stays_actionable() -> None:
+    """R16: the lane rule was all-or-nothing — one ambiguous signal sent the whole route to
+    `review`, hiding signal types that were *confidently* absent. That surfaced when HTTP
+    auto-instrumentation started making TRACE unassertable: on the real langfuse/langfuse repo
+    every route has no alert, metric or log config at all (confirmed absence, a real and
+    actionable finding) and an unknown trace answer, and all 126 collapsed to "coverage could
+    not be determined".
+
+    A confirmed absence does not stop being actionable because something else is unknown. The
+    reason must state both, and must not describe the unknown one as missing."""
+    route = Route(
+        path_template="/orders",
+        method=HttpMethod.GET,
+        response_codes=("200",),
+        source_file=Path("openapi.yaml"),
+        source_line=1,
+    )
+    cells = tuple(
+        CoverageCell(
+            route=route,
+            signal_type=signal_type,
+            status=(
+                CoverageStatus.AMBIGUOUS
+                if signal_type is SignalType.TRACE
+                else CoverageStatus.ABSENT
+            ),
+            evidence=(),
+        )
+        for signal_type in SignalType
+    )
+    signal_set = SignalSet(
+        signals=(),
+        attempted_types=frozenset(SignalType) - {SignalType.TRACE},
+    )
+
+    result = build_triage(Matrix(cells=cells), (), signal_set, Path("."))
+
+    (group,) = result.groups
+    assert group.lane is Lane.PLAN
+    assert "alert" in group.reason and "metric" in group.reason and "log" in group.reason
+    assert "missing trace" not in group.reason
+    assert "trace" in group.reason, "the unknown must still be disclosed, not dropped"
+
+
+def test_a_route_whose_only_answers_are_unknown_is_still_review() -> None:
+    """Nothing is confidently absent here, so there is nothing to plan — this is the case the
+    review lane exists for, and it must not be swept into `plan`."""
+    route = Route(
+        path_template="/orders",
+        method=HttpMethod.GET,
+        response_codes=("200",),
+        source_file=Path("openapi.yaml"),
+        source_line=1,
+    )
+    cells = tuple(
+        CoverageCell(
+            route=route,
+            signal_type=signal_type,
+            status=CoverageStatus.AMBIGUOUS,
+            evidence=(),
+        )
+        for signal_type in SignalType
+    )
+
+    result = build_triage(
+        Matrix(cells=cells), (), SignalSet(signals=(), attempted_types=frozenset()), Path(".")
+    )
+
+    (group,) = result.groups
+    assert group.lane is Lane.REVIEW

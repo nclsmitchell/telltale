@@ -1,4 +1,3 @@
-import json
 import warnings
 from pathlib import Path
 
@@ -6,7 +5,8 @@ import yaml
 from keel.collect.line_tracking import parse_with_lines
 
 from telltale.git_ref import checkout_ref, merge_base, toplevel
-from telltale.grafana import parse_grafana_dashboard
+from telltale.grafana import parse_grafana_dashboard, strip_line_comments
+from telltale.instrumentation import detect_http_auto_instrumentation
 from telltale.match import match
 from telltale.models import Matrix, Signal, SignalSet, SignalType
 from telltale.openapi import parse_openapi
@@ -49,17 +49,22 @@ class SignalCollectionWarning(UserWarning):
 def _signal_document_is_parseable(path: Path) -> bool:
     """Validate syntax without leaking document content into the warning.
 
-    Grafana inputs are JSON, so validate them with the standard JSON parser rather than
-    accepting YAML-only syntax merely because the line-tracking loader can read both formats.
-    YAML inputs use the same line-tracking parser as the Prometheus and OTel extractors.
+    R14: uses the exact same parser (and, for `.json`, the same `strip_line_comments` JSONC
+    tolerance) that `parse_grafana_dashboard` itself uses — this pre-check exists to predict
+    whether the real extractor will succeed, so it must agree with it. Strict `json.loads` used
+    to gate this instead, which is *less* tolerant than the real extractor: an ordinary JSONC
+    build-tool file (`turbo.json`, a tsconfig-derived config — comments, trailing commas, never
+    a Grafana dashboard) failed here even though `parse_with_lines` already handles trailing
+    commas natively and now handles `//` comments via `strip_line_comments` — turning one
+    irrelevant file's non-failure into a repo-wide false 'coverage unknown' signal (reproduced
+    live on the real langfuse/langfuse repo, see grafana.py's own R14 note).
     """
     try:
         text = path.read_text(encoding="utf-8")
         if path.suffix == ".json":
-            json.loads(text)
-        else:
-            parse_with_lines(text)
-    except (OSError, UnicodeError, json.JSONDecodeError, yaml.YAMLError) as exc:
+            text = strip_line_comments(text)
+        parse_with_lines(text)
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
         warnings.warn(
             f"{path}: supported signal input could not be parsed ({type(exc).__name__}); "
             "unproven coverage is unknown",
@@ -120,7 +125,25 @@ def run_check_full(root: Path, spec_path: Path | None = None) -> tuple[Matrix, S
                 continue
             signals.extend(parse_grafana_dashboard(path))
 
-    signal_set = SignalSet(signals=tuple(signals), attempted_types=frozenset(attempted_types))
+    # R16, the second half of specs/telltale.md DEC-02 ("parse instrumentation code", chosen
+    # for v1 but never built): a repository can register HTTP auto-instrumentation in its own
+    # code and declare no telemetry config at all, in which case its routes genuinely are
+    # traced at runtime and claiming TRACE absence is simply wrong — reproduced live against
+    # the real langfuse/langfuse repo, where it made every one of 126 operations read as having
+    # no telemetry. Dropping TRACE from attempted_types reuses the mechanism whose meaning is
+    # already exactly "absence cannot be claimed for this type", so unproven TRACE cells become
+    # `ambiguous` while ALERT/METRIC/LOG keep their real answers. Deliberately not `present`:
+    # see telltale/instrumentation.py's own module docstring for why that would need a link
+    # between the instrumented app and this OpenAPI document that nothing here establishes.
+    auto_instrumentation = detect_http_auto_instrumentation(root)
+    if auto_instrumentation is not None:
+        attempted_types.discard(SignalType.TRACE)
+
+    signal_set = SignalSet(
+        signals=tuple(signals),
+        attempted_types=frozenset(attempted_types),
+        auto_instrumentation=auto_instrumentation,
+    )
     return match(routes, signal_set), signal_set
 
 

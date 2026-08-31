@@ -1,4 +1,5 @@
 import shutil
+import warnings
 from pathlib import Path
 
 import pytest
@@ -205,6 +206,28 @@ def test_malformed_grafana_json_only_invalidates_metric_absence(tmp_path: Path) 
         assert status_of(matrix, "/healthz", HttpMethod.GET, signal_type) is CoverageStatus.ABSENT
 
 
+def test_an_ordinary_jsonc_build_file_never_triggers_the_collection_warning(
+    tmp_path: Path,
+) -> None:
+    """R14: reproduced live scanning the real langfuse/langfuse repo — turbo.json (a `//` line
+    comment) is an ordinary build-tool file, not a Grafana dashboard, but the old strict
+    json.loads pre-check treated its parse failure as a repo-wide 'coverage unknown' signal.
+    A file with no `panels` key must be silently skipped like any other unrelated .json file,
+    the same way an unrelated .yaml file already is."""
+    service = write_minimal_service(tmp_path)
+    (service / "turbo.json").write_text(
+        '{\n  "tasks": {\n    "build": {\n      // a real comment\n'
+        '      "outputs": []\n    }\n  }\n}'
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        matrix, signal_set = run_check_full(service)
+
+    assert SignalType.METRIC in signal_set.attempted_types
+    assert status_of(matrix, "/healthz", HttpMethod.GET, SignalType.METRIC) is CoverageStatus.ABSENT
+
+
 def test_collection_warning_names_the_file_without_echoing_customer_content(tmp_path: Path) -> None:
     service = write_minimal_service(tmp_path)
     secret_marker = "customer-secret-must-not-appear"
@@ -240,3 +263,45 @@ def test_confirmed_evidence_stays_present_when_another_signal_file_is_malformed(
 
     assert SignalType.ALERT not in signal_set.attempted_types
     assert status_of(matrix, "/healthz", HttpMethod.GET, SignalType.ALERT) is CoverageStatus.PRESENT
+
+
+def test_registered_http_auto_instrumentation_makes_trace_ambiguous_not_absent(
+    tmp_path: Path,
+) -> None:
+    """R16: telltale read declared config only, so a repo that instruments in code — the real
+    langfuse/langfuse shape, an OTel NodeSDK with HttpInstrumentation and no committed
+    Prometheus/Grafana/Collector config — had every route reported as having no telemetry at
+    all. Its routes *are* traced at runtime.
+
+    TRACE becomes ambiguous rather than present on purpose: nothing here proves the
+    instrumented app is the one the OpenAPI document describes, and specs/telltale.md holds a
+    false `present` to be worse than a false `absent`. The other three signal types must be
+    untouched — "nothing alerts on these routes" is still true and is the real finding."""
+    service = write_minimal_service(tmp_path)
+    (service / "observability.config.ts").write_text(
+        'import { NodeSDK } from "@opentelemetry/sdk-node";\n'
+        'import { HttpInstrumentation } from "@opentelemetry/instrumentation-http";\n'
+        "const sdk = new NodeSDK({ instrumentations: [new HttpInstrumentation()] });\n"
+    )
+
+    matrix, signal_set = run_check_full(service)
+
+    assert SignalType.TRACE not in signal_set.attempted_types
+    assert (
+        status_of(matrix, "/healthz", HttpMethod.GET, SignalType.TRACE) is CoverageStatus.AMBIGUOUS
+    )
+    for signal_type in (SignalType.ALERT, SignalType.METRIC, SignalType.LOG):
+        assert status_of(matrix, "/healthz", HttpMethod.GET, signal_type) is CoverageStatus.ABSENT
+
+
+def test_a_repository_with_no_instrumentation_still_claims_trace_absence(
+    tmp_path: Path,
+) -> None:
+    """The detector must not make every repository ambiguous — LangChain, verified live, has no
+    instrumentation bootstrap at all, and its TRACE absence is a real answer."""
+    service = write_minimal_service(tmp_path)
+
+    matrix, signal_set = run_check_full(service)
+
+    assert SignalType.TRACE in signal_set.attempted_types
+    assert status_of(matrix, "/healthz", HttpMethod.GET, SignalType.TRACE) is CoverageStatus.ABSENT

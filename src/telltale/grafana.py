@@ -8,6 +8,51 @@ from telltale.models import Signal, SignalType
 from telltale.promql import route_method_and_status_from_promql
 
 
+def strip_line_comments(text: str) -> str:
+    """Blanks a `//`-to-end-of-line comment wherever it appears outside a string literal,
+    replacing it with spaces rather than deleting the line so line numbers stay stable for
+    parse_with_lines' own line-tracking evidence.
+
+    R14: reproduced live scanning the real langfuse/langfuse repo — `turbo.json` and a
+    tsconfig-derived `nextjs.json` are ordinary JSONC build-tool files (comments, trailing
+    commas), not Grafana dashboards, but strict JSON parsing choked on the comment and the
+    caller (check.py's own pre-check) turned that one irrelevant file's failure into a
+    repo-wide "coverage unknown" signal. This handles exactly the one construct observed live
+    — `//` line comments — not a general JSON5/JSONC implementation; trailing commas need no
+    help, since parse_with_lines' own YAML-flow grammar already tolerates them (confirmed live
+    against the real `nextjs.json`)."""
+    out: list[str] = []
+    in_string = False
+    escaped = False
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            while i < n and text[i] != "\n":
+                out.append(" ")
+                i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def parse_grafana_dashboard(path: Path) -> tuple[Signal, ...]:
     """Grafana dashboard JSON ("dashboards as code"), verified against two real public
     dashboards fetched live this session (grafana/grafana's own dev-dashboards and nginx's
@@ -33,13 +78,16 @@ def parse_grafana_dashboard(path: Path) -> tuple[Signal, ...]:
 
     Parsed through the same line-tracking YAML loader the OpenAPI parser uses, not plain
     json.loads — verified directly (not assumed) that well-formed JSON parses identically
-    either way, and this way evidence_line is real instead of a placeholder.
+    either way, and this way evidence_line is real instead of a placeholder. `strip_line_
+    comments` runs first so a hand-edited dashboard carrying a `//` comment still reads
+    correctly, matching parse_with_lines' own existing tolerance for JSONC's other common
+    extension (trailing commas, already valid YAML flow-mapping/sequence syntax).
 
     Degrades rather than crashes: a file that isn't valid JSON, or whose top level has no
     `panels` list at all, produces zero signals for this file.
     """
     try:
-        document = parse_with_lines(path.read_text(encoding="utf-8"))
+        document = parse_with_lines(strip_line_comments(path.read_text(encoding="utf-8")))
     except yaml.YAMLError:
         return ()
     if not isinstance(document, dict):

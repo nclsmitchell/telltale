@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from telltale.grafana import parse_grafana_dashboard
+from telltale.grafana import parse_grafana_dashboard, strip_line_comments
 from telltale.models import SignalType
 
 
@@ -291,6 +291,100 @@ def test_a_panel_with_no_title_falls_back_to_a_refid_based_name(tmp_path: Path) 
     signals = parse_grafana_dashboard(path)
 
     assert signals[0].name == "panel:A"
+
+
+# R14: reproduced live scanning the real langfuse/langfuse repo for the Langfuse case study —
+# turbo.json (a `//` line comment) and a tsconfig-derived nextjs.json (a trailing comma) are
+# both ordinary JSONC build-tool files, not Grafana dashboards, but the old strict json.loads
+# pre-check treated their parse failure as a repo-wide "coverage unknown" signal, collapsing
+# all 126 real API-coverage groups from `plan`/126-actionable to `review`/0-actionable.
+
+
+def test_strip_line_comments_blanks_a_comment_outside_a_string() -> None:
+    text = '{\n  "a": 1, // a real comment\n  "b": 2\n}'
+
+    stripped = strip_line_comments(text)
+
+    assert "// a real comment" not in stripped
+    assert stripped.count("\n") == text.count("\n")  # line numbers stay stable
+
+
+def test_strip_line_comments_preserves_a_url_inside_a_string() -> None:
+    text = '{"schema": "https://turbo.build/schema.json"}'
+
+    assert strip_line_comments(text) == text
+
+
+def test_strip_line_comments_respects_an_escaped_quote() -> None:
+    # The comment-looking text lives inside a string whose own escaped quote must not be
+    # mistaken for the string's real closing quote — the sharpest edge case for a hand-rolled,
+    # string-literal-aware stripper.
+    text = r'{"note": "say \"hi\" // not a comment"}'
+
+    assert strip_line_comments(text) == text
+
+
+def test_parses_a_dashboard_with_a_line_comment_before_the_panels_array(tmp_path: Path) -> None:
+    path = write(
+        tmp_path,
+        "dashboard.json",
+        """
+        {
+          // exported from Grafana by hand
+          "panels": [
+            {"title": "Todos", "targets": [{"expr": "up{route=\\"/todos\\"}", "refId": "A"}]}
+          ]
+        }
+        """,
+    )
+
+    signals = parse_grafana_dashboard(path)
+
+    assert len(signals) == 1
+    assert signals[0].route_template == "/todos"
+
+
+def test_parses_a_dashboard_with_a_trailing_comma(tmp_path: Path) -> None:
+    path = write(
+        tmp_path,
+        "dashboard.json",
+        """
+        {
+          "panels": [
+            {"title": "Todos", "targets": [{"expr": "up{route=\\"/todos\\"}", "refId": "A"}],},
+          ],
+        }
+        """,
+    )
+
+    signals = parse_grafana_dashboard(path)
+
+    assert len(signals) == 1
+
+
+def test_an_ordinary_jsonc_build_file_with_no_panels_key_yields_no_signals(
+    tmp_path: Path,
+) -> None:
+    """The real turbo.json shape: a `//` comment, no `panels` key anywhere — must parse
+    cleanly and silently report zero signals, the same as any other non-dashboard JSON file,
+    not degrade to "invalid JSON"."""
+    path = write(
+        tmp_path,
+        "turbo.json",
+        """
+        {
+          "$schema": "https://turbo.build/schema.json",
+          "tasks": {
+            "build": {
+              // NEXT_IGNORE_BUILD_ERRORS toggles the type check
+              "dependsOn": ["^build"]
+            }
+          }
+        }
+        """,
+    )
+
+    assert parse_grafana_dashboard(path) == ()
 
 
 def test_multiple_targets_in_one_panel_all_become_signals(tmp_path: Path) -> None:

@@ -16,7 +16,7 @@ from pathlib import Path
 from keel.finding import ProductCode
 from keel.triage import IssueGroup, Lane, OccurrenceRef, TriageResult, make_fingerprint
 
-from telltale.models import CoverageCell, CoverageStatus, Matrix, Route, SignalSet
+from telltale.models import CoverageCell, CoverageStatus, Matrix, Route, SignalSet, SignalType
 from telltale.regression import Regression
 from telltale.route_template import normalize_path_template
 
@@ -24,6 +24,18 @@ _VISIBILITY_NOTICE = (
     "No telemetry configuration (Prometheus alert rules, an OTel Collector config, or a "
     "Grafana dashboard) was found anywhere in this repository. This does not prove the hosted "
     "service is unmonitored — only that none is declared here."
+)
+_AUTO_INSTRUMENTED_NOTICE = (
+    "No telemetry configuration (Prometheus alert rules, an OTel Collector config, or a "
+    "Grafana dashboard) is declared in this repository, so nothing here alerts on or "
+    "dashboards these routes. They are not untraced, though: this repository registers "
+    "{library} at {evidence}, which emits a server span per request, so trace coverage is "
+    "reported as unknown rather than absent."
+)
+_COLLECTION_INCOMPLETE_NOTICE = (
+    "At least one supported telemetry input could not be parsed, so repository-wide coverage "
+    "remains unknown. Confirmed signals would still be shown, but absence cannot be claimed "
+    "from this scan."
 )
 
 
@@ -91,11 +103,25 @@ def _lane_and_reason(
     ambiguous_signals = sorted(
         {c.signal_type.value for c in route_level if c.status is CoverageStatus.AMBIGUOUS}
     )
-    if ambiguous_signals:
-        return Lane.REVIEW, f"Review · no extractor exists yet for {', '.join(ambiguous_signals)}"
-
+    # R16: this used to send the whole route to `review` the moment *any* signal was ambiguous,
+    # which hid signal types that were confidently absent. It surfaced when HTTP
+    # auto-instrumentation started making TRACE unassertable: on the real langfuse/langfuse repo
+    # every route has no alert, metric or log config whatsoever — confirmed absence, a real and
+    # actionable finding — plus an unknown trace answer, and all 126 collapsed to "coverage
+    # could not be determined". A confirmed absence does not stop being actionable because
+    # something else is unknown, so absence wins the lane and the unknown is disclosed
+    # alongside it rather than replacing it.
     if missing_signals:
-        return Lane.PLAN, f"Plan · missing {', '.join(missing_signals)} coverage"
+        reason = f"Plan · missing {', '.join(missing_signals)} coverage"
+        if ambiguous_signals:
+            reason += f" · {', '.join(ambiguous_signals)} coverage could not be determined"
+        return Lane.PLAN, reason
+
+    if ambiguous_signals:
+        return (
+            Lane.REVIEW,
+            f"Review · coverage could not be determined for {', '.join(ambiguous_signals)}",
+        )
 
     return Lane.INVENTORY, "Inventory · every signal type confirmed present"
 
@@ -112,8 +138,13 @@ def build_triage(
     groups: list[IssueGroup] = []
     for route, cells in by_route.items():
         route_level = [c for c in cells if c.error_mode is None]
+        # R16: ABSENT specifically, not "anything not PRESENT" — an AMBIGUOUS cell is a signal
+        # type whose coverage could not be determined, and calling it *missing* asserts an
+        # absence the scan never established. It also leaked into the `missing_signals`
+        # attribute, so a route whose trace answer was merely unknown reported "missing trace
+        # coverage" to anyone reading the triage JSON.
         missing_signals = sorted(
-            {c.signal_type.value for c in route_level if c.status is not CoverageStatus.PRESENT}
+            {c.signal_type.value for c in route_level if c.status is CoverageStatus.ABSENT}
         )
         error_modes = {c.error_mode for c in cells if c.error_mode is not None}
         lane, reason = _lane_and_reason(cells, route_level, missing_signals, regressed_keys)
@@ -140,7 +171,19 @@ def build_triage(
 
     attributes = {}
     if not signal_set.signals:
-        attributes["visibility_notice"] = _VISIBILITY_NOTICE
+        if signal_set.attempted_types == frozenset(SignalType):
+            attributes["visibility_notice"] = _VISIBILITY_NOTICE
+        elif signal_set.auto_instrumentation is not None:
+            # R16: the reason TRACE cannot be asserted here is not a parse failure, so saying
+            # "an input could not be parsed" would be plainly false. Name the real cause and
+            # its evidence instead — the file and line that registered the instrumentation.
+            found = signal_set.auto_instrumentation
+            attributes["visibility_notice"] = _AUTO_INSTRUMENTED_NOTICE.format(
+                library=found.library,
+                evidence=f"{_relative(found.evidence_path, root)}:{found.evidence_line}",
+            )
+        else:
+            attributes["visibility_notice"] = _COLLECTION_INCOMPLETE_NOTICE
 
     return TriageResult(
         product=ProductCode.TELLTALE,
